@@ -417,6 +417,42 @@ def apply_limusic(colours: dict[str, str], mode: str) -> None:
     atomic_write(limusic_config / "matugen.css", content)
 
 
+def _blend_hex(c1: str, c2: str, ratio: float) -> str:
+    h1, h2 = c1.lstrip("#"), c2.lstrip("#")
+    r1, g1, b1 = int(h1[0:2], 16), int(h1[2:4], 16), int(h1[4:6], 16)
+    r2, g2, b2 = int(h2[0:2], 16), int(h2[2:4], 16), int(h2[4:6], 16)
+    r = max(0, min(255, round(r1 + (r2 - r1) * ratio)))
+    g = max(0, min(255, round(g1 + (g2 - g1) * ratio)))
+    b = max(0, min(255, round(b1 + (b2 - b1) * ratio)))
+    return f"{r:02x}{g:02x}{b:02x}"
+
+
+@log_exception
+def apply_spotifast(colours: dict[str, str], mode: str) -> None:
+    spotifast_config = config_dir / "spotifast"
+    if not (shutil.which("spotifast") or spotifast_config.exists()):
+        return
+
+    theme_path = spotifast_config / "themes/Caelestia.json"
+    spotifast_colours = {
+        **colours,
+        "accentHover": _blend_hex(colours["primary"], colours["onSurface"], 0.12),
+    }
+    content = gen_replace_dynamic(spotifast_colours, templates_dir / "spotifast.json", mode)
+
+    if not theme_path.is_symlink() and theme_path.is_file():
+        try:
+            if theme_path.read_text(encoding="utf-8") == content:
+                return
+        except OSError:
+            pass
+
+    if theme_path.is_symlink():
+        theme_path.unlink()
+
+    atomic_write(theme_path, content)
+
+
 @log_exception
 def apply_user_templates(colours: dict[str, str], mode: str) -> None:
     if not user_templates_dir.is_dir():
@@ -480,6 +516,8 @@ def apply_colours(colours: dict[str, str], mode: str) -> None:
                 apply_cava(colours)
             if check("enableLimusic"):
                 apply_limusic(colours, mode)
+            if check("enableSpotifast"):
+                apply_spotifast(colours, mode)
             apply_user_templates(colours, mode)
 
             if post_hook := cfg.get("postHook"):

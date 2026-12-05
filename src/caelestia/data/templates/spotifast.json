@@ -1,0 +1,22 @@
+{
+  "base": "{{ mode }}",
+  "colors": {
+    "window": "#{{ surface.hex }}",
+    "panel": "#{{ surfaceContainerLow.hex }}",
+    "surface": "#{{ surfaceContainer.hex }}",
+    "surface_hover": "#{{ surfaceContainerHigh.hex }}",
+    "surface_active": "#{{ surfaceContainerHighest.hex }}",
+    "outline": "#{{ outlineVariant.hex }}",
+    "text": "#{{ onSurface.hex }}",
+    "secondary": "#{{ onSurfaceVariant.hex }}",
+    "dim": "#{{ outline.hex }}",
+    "accent": "#{{ primary.hex }}",
+    "accent_hover": "#{{ accentHover.hex }}",
+    "on_accent": "#{{ onPrimary.hex }}",
+    "danger": "#{{ error.hex }}",
+    "warning": "#{{ tertiary.hex }}",
+    "overlay": "#{{ surfaceContainerHigh.hex }}",
+    "shadow": "#{{ shadow.hex }}8c",
+    "tint": "#{{ primary.hex }}18"
+  }
+}
