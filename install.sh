@@ -158,6 +158,12 @@ AUR_HELPER=""
 YES_FLAG=()
 [ "$ASSUME_YES" -eq 1 ] && YES_FLAG=(--noconfirm)
 
+python_has_prereqs() {
+    local py="$1"
+    [ -x "$py" ] || return 1
+    "$py" -c "import sys, build, installer, hatchling, hatch_vcs, PIL, materialyoucolor; sys.exit(0 if sys.version_info >= ($MIN_PY_MAJOR, $MIN_PY_MINOR) else 1)" 2>/dev/null
+}
+
 resolve_python() {
     if [ -n "$PYTHON_BIN" ]; then
         if command -v "$PYTHON_BIN" >/dev/null 2>&1; then
@@ -180,9 +186,18 @@ resolve_python() {
         search_path="$filtered"
     fi
 
-    local cand
+    local cand p_real sys_real
     for cand in python3 python; do
         if p="$(PATH="$search_path" command -v "$cand" 2>/dev/null)"; then
+            if ! python_has_prereqs "$p" && [ -x /usr/bin/python3 ]; then
+                p_real="$(readlink -f "$p" 2>/dev/null || printf '%s' "$p")"
+                sys_real="$(readlink -f /usr/bin/python3 2>/dev/null || printf '%s' /usr/bin/python3)"
+                if [ "$p_real" != "$sys_real" ] && python_has_prereqs /usr/bin/python3; then
+                    warn "Python at $p lacks build prerequisites; falling back to /usr/bin/python3 (use --python to override)."
+                    PYTHON_BIN="/usr/bin/python3"
+                    return 0
+                fi
+            fi
             PYTHON_BIN="$p"
             return 0
         fi
@@ -390,13 +405,24 @@ fi
 
 # Handle conflicting distro packages (they own /usr/bin/caelestia and shadow $PREFIX/bin/caelestia)
 if [ "$IS_ARCH" -eq 1 ]; then
+    _seen_cli_conflicts=""
     for pkg in caelestia-cli caelestia-cli-git; do
-        if pacman -Qq "$pkg" >/dev/null 2>&1; then
-            warn "System package '$pkg' is installed (/usr/bin/caelestia) and conflicts with vacuited-cli."
-            if confirm "Remove conflicting package '$pkg' now?" y; then
-                run_priv pacman -Rdd "${YES_FLAG[@]}" "$pkg"
+        real_pkg="$(pacman -Qq "$pkg" 2>/dev/null || true)"
+        real_pkg="${real_pkg%%$'\n'*}"
+        [ -n "$real_pkg" ] || continue
+        case ":$_seen_cli_conflicts:" in
+            *":$real_pkg:"*) continue ;;
+        esac
+        _seen_cli_conflicts="${_seen_cli_conflicts:+$_seen_cli_conflicts:}$real_pkg"
+
+        if [ "$SKIP_DEPS" -eq 1 ] || { [ "$DRY_RUN" -eq 0 ] && ! (: </dev/tty) 2>/dev/null && { [ -z "$SUDO" ] || ! "$SUDO" -n true 2>/dev/null; }; }; then
+            warn "System package '$real_pkg' is installed (/usr/bin/caelestia) and may shadow $PREFIX/bin/caelestia (remove with: sudo pacman -Rdd $real_pkg)."
+        else
+            warn "System package '$real_pkg' is installed (/usr/bin/caelestia) and conflicts with vacuited-cli."
+            if confirm "Remove conflicting package '$real_pkg' now?" y; then
+                run_priv pacman -Rdd "${YES_FLAG[@]+"${YES_FLAG[@]}"}" "$real_pkg"
             else
-                warn "Keeping '$pkg'. Ensure $PREFIX/bin precedes /usr/bin in your PATH."
+                warn "Keeping '$real_pkg'. Ensure $PREFIX/bin precedes /usr/bin in your PATH."
             fi
         fi
     done
