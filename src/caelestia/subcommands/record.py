@@ -88,6 +88,13 @@ class Command:
             raise ValueError(f"Config option 'record.refreshRate' should be a number: {e}")
 
     def start(self) -> None:
+        if not shutil.which(RECORDER):
+            notify(
+                "Recording failed",
+                f"'{RECORDER}' is not installed. Install gpu-screen-recorder to enable screen recording.",
+            )
+            return
+
         args = ["-w"]
         fps = self.fps()
 
