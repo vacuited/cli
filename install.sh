@@ -1,0 +1,329 @@
+#!/usr/bin/env bash
+# install.sh — Build and install the vacuited C++ CLI (`caelestia`)
+
+set -Eeuo pipefail
+
+if [ -t 1 ]; then
+    C_G=$'\033[1;32m'; C_Y=$'\033[1;33m'; C_R=$'\033[1;31m'; C_B=$'\033[1;34m'; C_0=$'\033[0m'
+else
+    C_G=''; C_Y=''; C_R=''; C_B=''; C_0=''
+fi
+log()  { printf '%s[+]%s %s\n' "$C_G" "$C_0" "$*"; }
+info() { printf '%s[*]%s %s\n' "$C_B" "$C_0" "$*"; }
+warn() { printf '%s[!]%s %s\n' "$C_Y" "$C_0" "$*" >&2; }
+err()  { printf '%s[-]%s %s\n' "$C_R" "$C_0" "$*" >&2; }
+die()  { err "$*"; exit 1; }
+
+CLEANUP_PATHS=()
+cleanup() {
+    local p
+    for p in "${CLEANUP_PATHS[@]+"${CLEANUP_PATHS[@]}"}"; do
+        [ -n "$p" ] && rm -rf "$p" 2>/dev/null || true
+    done
+}
+trap cleanup EXIT
+
+SCRIPT_PATH="${BASH_SOURCE[0]:-}"
+[ -n "$SCRIPT_PATH" ] && [ -e "$SCRIPT_PATH" ] || die "Do not pipe this script into bash. Clone the repo and run ./install.sh."
+SCRIPT_PATH="$(readlink -f "$SCRIPT_PATH" 2>/dev/null || printf '%s' "$SCRIPT_PATH")"
+SCRIPT_DIR="$(cd -P "$(dirname "$SCRIPT_PATH")" && pwd -P)"
+
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
+STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+PREFIX="${HOME}/.local"
+BUILD_DIR="${CACHE_HOME}/vacuited/cli-build"
+
+PAC_REQUIRED=(
+    cmake ninja gcc pkgconf git
+    qt6-base qt6-wayland qt6-imageformats
+    xdg-utils wl-clipboard cliphist fuzzel wlr-randr power-profiles-daemon
+    curl dconf
+)
+AUR_REQUIRED=(ftxui)
+PAC_OPTIONAL=(gpu-screen-recorder dart-sass adw-gtk-theme)
+AUR_OPTIONAL=(papirus-folders)
+
+ASSUME_YES=0
+SKIP_DEPS=0
+WITH_OPTIONAL=0
+NO_PATH=0
+UNINSTALL=0
+DRY_RUN=0
+SUDO=""
+
+usage() {
+    cat <<EOF
+Usage: ./install.sh [options]
+
+  -y, --yes            Non-interactive (answer yes, pass --noconfirm to package managers)
+      --skip-deps      Do not check or install dependencies
+      --with-optional  Install optional runtime packages automatically (Arch)
+      --prefix <dir>   Install prefix (default: ~/.local)
+      --no-path        Do not modify shell RC files or fish_user_paths
+      --uninstall      Remove installed caelestia binary and fish completions
+      --dry-run        Print what would run without changing anything
+  -h, --help           Show this help
+
+Installs C++ vacuited-cli to <prefix>/bin/caelestia (default: ~/.local/bin/caelestia).
+Requires caelestia-dots/lib installed (e.g. /usr/lib/cmake/caelestia/caelestiaConfig.cmake).
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -y|--yes) ASSUME_YES=1 ;;
+        --skip-deps) SKIP_DEPS=1 ;;
+        --with-optional) WITH_OPTIONAL=1 ;;
+        --no-path) NO_PATH=1 ;;
+        --uninstall) UNINSTALL=1 ;;
+        --dry-run) DRY_RUN=1 ;;
+        --prefix)
+            [ $# -ge 2 ] || die "--prefix requires a directory argument."
+            PREFIX="$2"
+            shift
+            ;;
+        --prefix=*) PREFIX="${1#--prefix=}" ;;
+        -h|--help) usage; exit 0 ;;
+        *) err "Unknown option: $1"; usage; exit 1 ;;
+    esac
+    shift
+done
+
+[ -n "$PREFIX" ] || die "--prefix cannot be empty."
+[ "${EUID:-$(id -u)}" -ne 0 ] || die "Do not run as root. The script uses sudo/doas only where needed."
+
+if command -v sudo >/dev/null 2>&1; then
+    SUDO=sudo
+elif command -v doas >/dev/null 2>&1; then
+    SUDO=doas
+fi
+
+run() {
+    if [ "$DRY_RUN" -eq 1 ]; then
+        printf '%s[dry-run]%s %s\n' "$C_Y" "$C_0" "$*"
+    else
+        "$@"
+    fi
+}
+
+run_priv() {
+    if [ "$DRY_RUN" -eq 1 ]; then
+        printf '%s[dry-run]%s %s %s\n' "$C_Y" "$C_0" "${SUDO:-sudo}" "$*"
+    else
+        [ -n "$SUDO" ] || die "Neither sudo nor doas is installed; cannot execute privileged command: $*"
+        "$SUDO" "$@"
+    fi
+}
+
+confirm() {
+    local prompt="$1" def="${2:-n}" reply hint
+    [ "$ASSUME_YES" -eq 1 ] && return 0
+    [ "$def" = y ] && hint="[Y/n]" || hint="[y/N]"
+    if ! (: </dev/tty) 2>/dev/null; then
+        [ "$def" = y ]
+        return
+    fi
+    read -r -p "$prompt $hint " reply </dev/tty || reply=""
+    reply="${reply:-$def}"
+    [[ "$reply" =~ ^[Yy] ]]
+}
+
+IS_ARCH=0
+command -v pacman >/dev/null 2>&1 && IS_ARCH=1
+AUR_HELPER=""
+YES_FLAG=()
+[ "$ASSUME_YES" -eq 1 ] && YES_FLAG=(--noconfirm)
+
+if [ "$UNINSTALL" -eq 1 ]; then
+    echo "=== Uninstalling vacuited-cli ==="
+    confirm "Remove caelestia CLI from $PREFIX and fish completions?" y || exit 0
+    [ -e "$PREFIX/bin/caelestia" ] || [ -L "$PREFIX/bin/caelestia" ] && run rm -f "$PREFIX/bin/caelestia"
+    [ -e "$CONFIG_HOME/fish/completions/caelestia.fish" ] && run rm -f "$CONFIG_HOME/fish/completions/caelestia.fish"
+    [ -e "$PREFIX/share/fish/vendor_completions.d/caelestia.fish" ] && run rm -f "$PREFIX/share/fish/vendor_completions.d/caelestia.fish"
+    if [ -f /usr/local/bin/caelestia ] && grep -qF '# vacuited-cli-shim' /usr/local/bin/caelestia 2>/dev/null && [ -n "$SUDO" ]; then
+        run_priv rm -f /usr/local/bin/caelestia
+    fi
+    log "vacuited-cli uninstalled."
+    exit 0
+fi
+
+echo "=== Installing vacuited-cli (C++ / v2) ==="
+[ -f "$SCRIPT_DIR/CMakeLists.txt" ] && [ -f "$SCRIPT_DIR/src/main.cpp" ] || die "Run this script from inside the cli repository."
+
+pac_missing() { pacman -T "$@" 2>/dev/null || true; }
+read_list() {
+    local -n _out="$1"
+    local line
+    _out=()
+    while IFS= read -r line; do
+        [ -n "$line" ] && _out+=("$line")
+    done
+}
+detect_aur_helper() {
+    local h
+    for h in paru yay; do
+        if command -v "$h" >/dev/null 2>&1; then AUR_HELPER="$h"; return 0; fi
+    done
+    return 1
+}
+
+if [ "$SKIP_DEPS" -eq 1 ]; then
+    warn "Skipping dependency installation (--skip-deps)."
+elif [ "$IS_ARCH" -eq 1 ]; then
+    pac_need=()
+    aur_need=()
+    read_list pac_need < <(pac_missing "${PAC_REQUIRED[@]}")
+    read_list aur_need < <(pac_missing "${AUR_REQUIRED[@]}")
+    if [ ${#pac_need[@]} -eq 0 ] && [ ${#aur_need[@]} -eq 0 ]; then
+        log "All required dependencies are installed."
+    else
+        [ ${#pac_need[@]} -gt 0 ] && info "Missing (official repos): ${pac_need[*]}"
+        [ ${#aur_need[@]} -gt 0 ] && info "Missing (AUR): ${aur_need[*]}"
+        confirm "Install the missing packages?" y || die "Cannot continue without required dependencies."
+        [ ${#pac_need[@]} -gt 0 ] && run_priv pacman -S --needed "${YES_FLAG[@]}" "${pac_need[@]}"
+        if [ ${#aur_need[@]} -gt 0 ]; then
+            detect_aur_helper || die "Install an AUR helper (paru/yay) and install: ${aur_need[*]}"
+            run "$AUR_HELPER" -S --needed "${YES_FLAG[@]}" "${aur_need[@]}"
+        fi
+    fi
+
+    opt_pac=()
+    opt_aur=()
+    read_list opt_pac < <(pac_missing "${PAC_OPTIONAL[@]}")
+    read_list opt_aur < <(pac_missing "${AUR_OPTIONAL[@]}")
+    if [ $(( ${#opt_pac[@]} + ${#opt_aur[@]} )) -gt 0 ]; then
+        info "Optional extras not installed: ${opt_pac[*]-} ${opt_aur[*]-}"
+        if [ "$WITH_OPTIONAL" -eq 1 ] || { [ "$ASSUME_YES" -eq 0 ] && confirm "Install optional extras too?" n; }; then
+            [ ${#opt_pac[@]} -gt 0 ] && run_priv pacman -S --needed "${YES_FLAG[@]}" "${opt_pac[@]}"
+            if [ ${#opt_aur[@]} -gt 0 ]; then
+                detect_aur_helper || die "Install an AUR helper (paru/yay) and install: ${opt_aur[*]}"
+                run "$AUR_HELPER" -S --needed "${YES_FLAG[@]}" "${opt_aur[@]}"
+            fi
+        fi
+    fi
+else
+    warn "Not an Arch-based system: verify dependencies manually."
+fi
+
+if [ ! -f /usr/lib/cmake/caelestia/caelestiaConfig.cmake ] && [ ! -f /usr/local/lib/cmake/caelestia/caelestiaConfig.cmake ]; then
+    die "caelestia-lib not found. Build and install https://github.com/caelestia-dots/lib first."
+fi
+
+log "Configuring and building vacuited-cli..."
+run cmake -S "$SCRIPT_DIR" -B "$BUILD_DIR" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+    -DBUILD_TESTING=OFF
+run cmake --build "$BUILD_DIR" -j "$(nproc)"
+
+log "Installing to $PREFIX..."
+run cmake --install "$BUILD_DIR"
+
+if command -v fish >/dev/null 2>&1 || [ -d "$CONFIG_HOME/fish" ]; then
+    log "Installing fish completions..."
+    run install -Dm644 "$SCRIPT_DIR/completions/caelestia.fish" "$CONFIG_HOME/fish/completions/caelestia.fish"
+    if [ "$DRY_RUN" -eq 0 ] && command -v fish >/dev/null 2>&1; then
+        fish -n "$CONFIG_HOME/fish/completions/caelestia.fish" || warn "Fish completion syntax check failed."
+    fi
+fi
+
+# Deploy custom vacuited schemes & templates for vanilla caelestia-lib
+if [ -d "$SCRIPT_DIR/data/vacuited" ]; then
+    log "Installing vacuited custom schemes and templates to $CONFIG_HOME/caelestia/..."
+    if [ -f "$SCRIPT_DIR/data/vacuited/schemes/astra/default/dark.txt" ]; then
+        run install -Dm644 "$SCRIPT_DIR/data/vacuited/schemes/astra/default/dark.txt" \
+            "$CONFIG_HOME/caelestia/schemes/astra/default/dark.txt"
+    fi
+    for tpl in hyprtoolkit.conf limusic.css spotifast.json; do
+        if [ -f "$SCRIPT_DIR/data/vacuited/templates/$tpl" ]; then
+            run install -Dm644 "$SCRIPT_DIR/data/vacuited/templates/$tpl" \
+                "$CONFIG_HOME/caelestia/templates/$tpl"
+        fi
+    done
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        info "[dry-run] would merge custom entries into $CONFIG_HOME/caelestia/templates/templates.json"
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 - "$CONFIG_HOME/caelestia/templates/templates.json" <<'EOF'
+import json, sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+path.parent.mkdir(parents=True, exist_ok=True)
+try:
+    entries = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(entries, list):
+        entries = []
+except Exception:
+    entries = []
+
+desired = [
+    {"from": "hyprtoolkit.conf", "to": ".config/hypr/hyprtoolkit.conf"},
+    {"from": "limusic.css", "to": ".config/limusic/matugen.css"},
+    {"from": "spotifast.json", "to": ".config/spotifast/themes/Caelestia.json"},
+]
+seen = {(e.get("from"), e.get("to")) for e in entries if isinstance(e, dict)}
+for item in desired:
+    key = (item["from"], item["to"])
+    if key not in seen:
+        entries.append(item)
+        seen.add(key)
+
+path.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
+EOF
+    fi
+fi
+
+# Login shim (C++ binary — no Python version check required)
+if [ "$NO_PATH" -eq 0 ] && [ "${VACUITED_FROM_SHELL_INSTALLER:-0}" != "1" ] && [ "$PREFIX" = "$HOME/.local" ] && [ -n "$SUDO" ]; then
+    shim_path="/usr/local/bin/caelestia"
+    shim_marker="# vacuited-cli-shim"
+    if [ ! -e "$shim_path" ] && [ ! -L "$shim_path" ] || { [ -f "$shim_path" ] && grep -qF "$shim_marker" "$shim_path" 2>/dev/null; }; then
+        tmp_shim="$(mktemp)"
+        CLEANUP_PATHS+=("$tmp_shim")
+        cat <<'EOF' > "$tmp_shim"
+#!/bin/sh
+# vacuited-cli-shim — dispatches to the invoking user's vacuited-cli install
+case ":${PATH:-}:" in
+    *:"${HOME}/.local/bin":*) ;;
+    *) export PATH="${HOME}/.local/bin${PATH:+:${PATH}}" ;;
+esac
+if [ -x "${HOME}/.local/bin/caelestia" ]; then
+    exec "${HOME}/.local/bin/caelestia" "$@"
+fi
+if [ -x /usr/bin/caelestia ]; then
+    exec /usr/bin/caelestia "$@"
+fi
+printf '%s\n' "caelestia: not installed for ${USER:-user} (${HOME}/.local/bin/caelestia missing)" >&2
+exit 127
+EOF
+        if ! ([ -f "$shim_path" ] && cmp -s "$tmp_shim" "$shim_path" 2>/dev/null); then
+            if [ "$DRY_RUN" -eq 1 ]; then
+                run_priv install -Dm755 "<tmp>/caelestia" "$shim_path"
+            elif (: </dev/tty) 2>/dev/null || "$SUDO" -n true 2>/dev/null; then
+                if confirm "Install /usr/local/bin/caelestia so Hyprland always finds it?" y; then
+                    run_priv install -Dm755 "$tmp_shim" "$shim_path"
+                    log "Installed system-wide login shim at $shim_path"
+                fi
+            fi
+        fi
+    fi
+fi
+
+if [ "$DRY_RUN" -eq 0 ]; then
+    [ -x "$PREFIX/bin/caelestia" ] || die "Install check failed: $PREFIX/bin/caelestia missing."
+    "$PREFIX/bin/caelestia" -v >/dev/null || die "Install check failed: 'caelestia -v' returned an error."
+    "$PREFIX/bin/caelestia" hardware status --json >/dev/null || die "Install check failed: 'caelestia hardware status --json' returned an error."
+    log "Installed vacuited-cli ($PREFIX/bin/caelestia)."
+fi
+
+if compgen -G "/sys/devices/platform/hp-wmi/hwmon/hwmon*/pwm1_enable" >/dev/null \
+    && compgen -G "/sys/devices/platform/hp-wmi/hwmon/hwmon*/fan1_input" >/dev/null \
+    && compgen -G "/sys/devices/platform/hp-wmi/hwmon/hwmon*/fan2_input" >/dev/null \
+    && grep -qiE 'victus|omen' /sys/class/dmi/id/product_name 2>/dev/null \
+    && grep -qw 'cool' /sys/firmware/acpi/platform_profile_choices 2>/dev/null \
+    && [ ! -x /usr/local/bin/caelestia-hardware-helper ]; then
+    info "HP Victus/OMEN fan controller detected, but /usr/local/bin/caelestia-hardware-helper is missing."
+    info "Run vacuited-shell's install.sh --hardware to install the helper and polkit rule."
+fi

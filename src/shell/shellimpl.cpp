@@ -1,7 +1,11 @@
 #include <qdeadlinetimer.h>
+#include <qdir.h>
+#include <qfile.h>
+#include <qfileinfo.h>
 #include <qjsonarray.h>
 #include <qjsondocument.h>
 #include <qjsonobject.h>
+#include <qmap.h>
 #include <qprocess.h>
 #include <qstandardpaths.h>
 #include <qtextstream.h>
@@ -15,6 +19,7 @@
 #include <utility>
 
 #include "common/error.hpp"
+#include "common/output.hpp"
 #include "shell.hpp"
 
 namespace caelestia::cli::shell {
@@ -91,9 +96,193 @@ std::optional<QList<pid_t>> remainingAfter(int timeoutMs, const parser::Context&
     }
 }
 
+std::optional<QString> findCaelestiaQmlDir() {
+    QStringList candidates;
+    for (const char* envKey : { "QML_IMPORT_PATH", "QML2_IMPORT_PATH" }) {
+        const auto raw = qEnvironmentVariable(envKey);
+        for (const auto& part : raw.split(u':', Qt::SkipEmptyParts))
+            candidates << part;
+    }
+    candidates << u"/usr/lib/qt6/qml"_s << u"/usr/lib64/qt6/qml"_s;
+
+    for (const auto& base : std::as_const(candidates)) {
+        const auto dir = base + u"/Caelestia"_s;
+        if (QFileInfo::exists(dir + u"/qmldir"_s))
+            return dir;
+    }
+
+    const QStringList probes = { u"qtpaths6"_s, u"qtpaths-qt6"_s, u"/usr/lib/qt6/bin/qtpaths6"_s,
+        u"/usr/lib64/qt6/bin/qtpaths6"_s };
+    for (const auto& probe : probes) {
+        const auto exe = probe.contains(u'/') ? (QFileInfo(probe).isExecutable() ? probe : QString{})
+                                              : QStandardPaths::findExecutable(probe);
+        if (exe.isEmpty())
+            continue;
+        QProcess proc;
+        proc.start(exe, { u"--query"_s, u"QT_INSTALL_QML"_s }, QIODevice::ReadOnly);
+        if (proc.waitForFinished(3000) && proc.exitCode() == 0) {
+            const auto out = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+            const auto dir = out + u"/Caelestia"_s;
+            if (!out.isEmpty() && QFileInfo::exists(dir + u"/qmldir"_s))
+                return dir;
+        }
+        break;
+    }
+
+    return std::nullopt;
+}
+
+void preflightCheck() {
+    const auto cfgDir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    if (cfgDir.isEmpty())
+        return;
+
+    const auto qsRoot = cfgDir + u"/quickshell"_s;
+    const auto rootQml = qsRoot + u"/shell.qml"_s;
+    if (QFileInfo::exists(rootQml) || QFileInfo(rootQml).isSymLink()) {
+        common::output::warn(
+            u"Found %1; Quickshell treats root shell.qml as default and ignores 'quickshell/caelestia'."_s.arg(
+                rootQml));
+    }
+
+    const auto qsDir = qsRoot + u"/caelestia"_s;
+    if (!QFileInfo::exists(qsDir))
+        return;
+
+    bool isVacuitedQml = QFileInfo::exists(qsDir + u"/services/Skwd.qml"_s);
+    if (!isVacuitedQml) {
+        QFile shellQml(qsDir + u"/shell.qml"_s);
+        if (shellQml.open(QIODevice::ReadOnly | QIODevice::Text))
+            isVacuitedQml = shellQml.readAll().contains("vacuited/shell");
+    }
+    if (!isVacuitedQml)
+        return;
+
+    const auto pluginDir = findCaelestiaQmlDir();
+    if (!pluginDir) {
+        common::output::warn(
+            u"Caelestia C++ QML plugin not found. Re-run ./install.sh from your vacuited/shell repo."_s);
+        return;
+    }
+
+    if (!QFileInfo::exists(*pluginDir + u"/.vacuited-plugin"_s) &&
+        !QFileInfo::exists(*pluginDir + u"/Images/qmldir"_s)) {
+        common::output::warn(
+            u"Plugin mismatch (split-brain): %1 has vacuited-shell QML, but %2 appears to be upstream caelestia-shell. "
+            "Re-run vacuited/shell ./install.sh to rebuild the plugin, or remove %1 to use upstream."_s.arg(
+                qsDir, *pluginDir));
+        return;
+    }
+
+    const auto lddBin = QStandardPaths::findExecutable(u"ldd"_s);
+    if (lddBin.isEmpty())
+        return;
+
+    QStringList sos;
+    const QStringList subdirs = { *pluginDir + u"/lib"_s };
+    for (const auto& sub : subdirs) {
+        const auto entries = QDir(sub).entryInfoList({ u"*.so"_s }, QDir::Files, QDir::Name);
+        for (const auto& entry : entries)
+            sos << entry.absoluteFilePath();
+    }
+    const auto nestedDirs = QDir(*pluginDir).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const auto& nd : nestedDirs) {
+        if (nd.fileName() == u"lib"_s)
+            continue;
+        const auto entries = QDir(nd.absoluteFilePath()).entryInfoList({ u"*.so"_s }, QDir::Files, QDir::Name);
+        for (const auto& entry : entries)
+            sos << entry.absoluteFilePath();
+    }
+    if (sos.isEmpty())
+        return;
+
+    QProcess proc;
+    proc.start(lddBin, sos, QIODevice::ReadOnly);
+    if (!proc.waitForFinished(5000))
+        return;
+
+    QMap<QString, QStringList> coreMissing;
+    QStringList qsMissing;
+    QString currentSo = sos.size() == 1 ? QFileInfo(sos.first()).fileName() : QString{};
+
+    const auto lines = QString::fromUtf8(proc.readAllStandardOutput()).split(u'\n');
+    for (const auto& line : lines) {
+        const auto stripped = line.trimmed();
+        if (stripped.endsWith(u':') && stripped.startsWith(u'/')) {
+            currentSo = QFileInfo(stripped.chopped(1)).fileName();
+            continue;
+        }
+        if (stripped.contains(u"=> not found"_s)) {
+            const auto soname = stripped.section(u"=>"_s, 0, 0).trimmed();
+            if (currentSo.contains(u"quickshare"_s, Qt::CaseInsensitive)) {
+                if (!qsMissing.contains(soname))
+                    qsMissing << soname;
+            } else {
+                const auto key = currentSo.isEmpty() ? u"plugin"_s : currentSo;
+                if (!coreMissing[key].contains(soname))
+                    coreMissing[key] << soname;
+            }
+        }
+    }
+
+    if (!coreMissing.isEmpty()) {
+        QStringList parts;
+        bool needLibcava = false;
+        for (auto it = coreMissing.cbegin(); it != coreMissing.cend(); ++it) {
+            parts << u"%1: %2"_s.arg(it.key(), it.value().join(u", "_s));
+            for (const auto& lib : it.value()) {
+                if (lib.contains(u"libcava"_s) || lib.contains(u"libsndio"_s))
+                    needLibcava = true;
+            }
+        }
+        const auto hint = needLibcava
+                              ? u"Rebuild libcava first (e.g. 'paru -S --rebuild libcava'), then re-run vacuited/shell ./install.sh."_s
+                              : u"Re-run ./install.sh from your vacuited/shell repo to rebuild the plugin."_s;
+        common::output::warn(
+            u"Missing shared library dependency in Caelestia plugin (%1). %2"_s.arg(parts.join(u"; "_s), hint));
+    }
+
+    if (!qsMissing.isEmpty()) {
+        common::output::warn(
+            u"Optional Quick Share plugin missing %1; Quick Share will stay disabled until vacuited/shell ./install.sh is re-run."_s
+                .arg(qsMissing.join(u", "_s)));
+    }
+}
+
+void injectShellEnv() {
+    QString hwDecoder = u"none"_s;
+    const auto cacheDir = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
+    if (!cacheDir.isEmpty()) {
+        QFile file(cacheDir + u"/caelestia/hwDecoder.txt"_s);
+        if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            const auto raw = QString::fromUtf8(file.readAll()).trimmed().toLower();
+            if (!raw.isEmpty())
+                hwDecoder = raw;
+        }
+    }
+
+    QString ffmpegTypes;
+    if (hwDecoder == u"none"_s)
+        ffmpegTypes = u","_s;
+    else if (hwDecoder == u"auto"_s)
+        ffmpegTypes = u"vaapi,cuda,vdpau,vulkan,drm"_s;
+    else
+        ffmpegTypes = hwDecoder;
+
+    if (!qEnvironmentVariableIsSet("QT_FFMPEG_DECODING_HW_DEVICE_TYPES"))
+        qputenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", ffmpegTypes.toUtf8());
+    if (!qEnvironmentVariableIsSet("DISABLE_MANGOHUD"))
+        qputenv("DISABLE_MANGOHUD", "1");
+    if (!qEnvironmentVariableIsSet("MALLOC_CONF"))
+        qputenv("MALLOC_CONF", "narenas:4,background_thread:true,dirty_decay_ms:2000,muzzy_decay_ms:0,thp:never");
+}
+
 } // namespace
 
 int start(const StartArgs& args, const parser::Context& context) {
+    preflightCheck();
+    injectShellEnv();
+
     QStringList qs{ u"-n"_s };
     if (args.logRules)
         qs << u"--log-rules"_s << *args.logRules;

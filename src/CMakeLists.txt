@@ -12,9 +12,11 @@ add_subdirectory(app)
 add_subdirectory(clipboard)
 add_subdirectory(dots)
 add_subdirectory(emoji)
+add_subdirectory(hardware)
 add_subdirectory(record)
 add_subdirectory(scheme)
 add_subdirectory(screenshot)
+add_subdirectory(search)
 add_subdirectory(shell)
 add_subdirectory(toggle)
 add_subdirectory(tui)
@@ -32,9 +34,11 @@ target_link_libraries(caelestia PRIVATE
     caelestia-clipboard
     caelestia-dots
     caelestia-emoji
+    caelestia-hardware
     caelestia-record
     caelestia-scheme
     caelestia-screenshot
+    caelestia-search
     caelestia-shell
     caelestia-toggle
     caelestia-tui

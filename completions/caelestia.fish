@@ -49,6 +49,8 @@ $complete -n $at -a 'screenshot' -d 'Take a screenshot'
 $complete -n $at -a 'record' -d 'Manage screen recording'
 $complete -n $at -a 'clipboard' -d 'Clipboard history'
 $complete -n $at -a 'emoji' -d 'Emoji/glyph utilities'
+$complete -n $at -a 'hardware' -d 'Manage HP Victus/OMEN hardware controls'
+$complete -n $at -a 'search' -d 'Reverse image search with Google Lens'
 $complete -n $at -a 'wallpaper' -d 'Manage the wallpaper'
 $complete -n $at -a 'install' -d 'Install Caelestia'
 $complete -n $at -a 'update' -d 'Update Caelestia'
@@ -166,3 +168,19 @@ $complete -n "$in update" -l 'noconfirm' -d 'Use defaults for all prompts'
 # Edit
 $complete -n "$in edit" -l 'config' -d 'A JSON file with the new config' -rF
 $complete -n "$in edit" -l 'noconfirm' -d 'Use defaults for all prompts'
+
+# Hardware
+$complete -n "$at hardware" -a 'status' -d 'Show hardware telemetry status'
+$complete -n "$at hardware" -a 'profile' -d 'Get or set ACPI platform profile'
+$complete -n "$at hardware" -a 'fan' -d 'Get or set fan control mode'
+$complete -n "$at hardware" -a 'refresh' -d 'Get or set display refresh rate'
+$complete -n "$at hardware" -a 'turbo' -d 'Get or set Intel Turbo Boost state'
+
+$complete -n "$at hardware profile" -a 'get quiet cool balanced performance'
+$complete -n "$at hardware fan" -a 'get auto max'
+$complete -n "$at hardware refresh" -a 'get 60 144'
+$complete -n "$at hardware turbo" -a 'get on off'
+
+# Search
+$complete -n "$in search" -s 'q' -l 'quiet' -d "Don't send a notification on error"
+$complete -n "$in search" -F

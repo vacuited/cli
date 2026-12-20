@@ -8,10 +8,12 @@
 #include "clipboard/clipboard.hpp"
 #include "dots/dots.hpp"
 #include "emoji/emoji.hpp"
+#include "hardware/hardware.hpp"
 #include "parser/node.hpp"
 #include "record/record.hpp"
 #include "scheme/scheme.hpp"
 #include "screenshot/screenshot.hpp"
+#include "search/search.hpp"
 #include "shell/shell.hpp"
 #include "toggle/toggle.hpp"
 #ifdef CAELESTIA_DEV_COMMANDS
@@ -77,6 +79,8 @@ int main(int argc, char** argv) {
             record::parserNode(),
             clipboard::parserNode(),
             emoji::parserNode(),
+            hardware::parserNode(),
+            search::parserNode(),
             wallpaper::parserNode(),
             dots::installNode(),
             dots::updateNode(),
