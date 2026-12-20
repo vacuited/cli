@@ -147,14 +147,25 @@ class Command:
         self.preflight_check()
 
         # Hardware Decoder Injection
+        hw_decoder = "none"
         try:
             decoder_file = Path(os.path.expanduser("~/.cache/caelestia/hwDecoder.txt"))
             if decoder_file.exists():
-                decoder = decoder_file.read_text().strip()
-                if decoder and decoder.lower() != "auto":
-                    os.environ["QT_FFMPEG_DECODING_HW_DEVICE_TYPES"] = decoder
+                raw_decoder = decoder_file.read_text().strip().lower()
+                if raw_decoder:
+                    hw_decoder = raw_decoder
         except Exception:
             pass
+
+        if hw_decoder == "none":
+            ffmpeg_hw_types = ","
+        elif hw_decoder == "auto":
+            ffmpeg_hw_types = "vaapi,cuda,vdpau,vulkan,drm"
+        else:
+            ffmpeg_hw_types = hw_decoder
+
+        os.environ.setdefault("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", ffmpeg_hw_types)
+        os.environ.setdefault("DISABLE_MANGOHUD", "1")
 
         os.environ.setdefault(
             "MALLOC_CONF",

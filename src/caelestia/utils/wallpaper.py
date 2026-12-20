@@ -25,7 +25,7 @@ from caelestia.utils.scheme import Scheme, get_scheme
 from caelestia.utils.theme import apply_colours
 
 IMAGE_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".gif"]
-VIDEO_EXTENSIONS = [".mp4", ".mkv", ".webm", ".mov", ".avi"]
+VIDEO_EXTENSIONS = [".mp4", ".mkv", ".webm", ".mov", ".avi", ".wmv", ".flv"]
 
 
 def is_valid_image(path: Path) -> bool:
