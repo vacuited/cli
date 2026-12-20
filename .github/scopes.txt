@@ -1,0 +1,16 @@
+app
+clipboard
+dots
+emoji
+record
+scheme
+screenshot
+shell
+toggle
+wallpaper
+
+common
+completions
+nix
+parser
+tui

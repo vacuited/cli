@@ -1,164 +1,228 @@
-<h1 align=center>Vacuited CLI</h1>
+# caelestia-cli
 
-<div align=center>
+The official CLI for Caelestia.
 
-![GitHub last commit](https://img.shields.io/github/last-commit/vacuited/cli?style=for-the-badge&labelColor=101418&color=9ccbfb)&nbsp;![GitHub repo size](https://img.shields.io/github/repo-size/vacuited/cli?style=for-the-badge&labelColor=101418&color=d3bfe6)&nbsp;![GitHub license](https://img.shields.io/github/license/vacuited/cli?style=for-the-badge&labelColor=101418&color=96f1f1)
+<details><summary id="dependencies">External dependencies</summary>
 
-Backend utility and control script for [vacuited-shell](https://github.com/vacuited/shell).
-
-</div>
-
-## Features
-
-| Feature | Description | Backend & Tools |
-| :--- | :--- | :--- |
-| **Material You Color Extraction** | Generates dynamic GTK, Qt, terminal, and browser schemes from active wallpapers | `materialyoucolor-py` |
-| **Video Wallpaper Engine** | Frame extraction and playback control for animated background loops | `ffmpeg`, `mpv` |
-| **Circle to Search** | Interactive screen region selection with instant web search queries | `slurp`, `grim`, browser |
-| **Screen Capture & Recording** | Screenshot region capture, swappy annotations, and high-FPS video recording | `grim`, `slurp`, `swappy`, `gpu-screen-recorder` |
-| **Shell Control & IPC** | Daemon lifecycle management and workspace/panel toggle triggers | `quickshell` IPC |
-| **Papirus Folder Tinting** | Synchronizes Papirus directory icons with active palette | `caelestia-icons-sync.sh`, `papirus-folders` |
-| **Limusic Dynamic Palette** | Live Material 3 theming for Limusic (YouTube Music client) | `~/.config/limusic/matugen.css` |
-| **HP Victus Hardware Control** | Platform profiles (`quiet`, `cool`, `balanced`, `performance`), fan curves, refresh rate, and Intel Turbo Boost | `hp-wmi`, `intel_pstate`, `hyprctl` |
-
-<details><summary id="dependencies">External Dependencies</summary>
-
-- [`libnotify`](https://gitlab.gnome.org/GNOME/libnotify) — desktop notifications
-- [`swappy`](https://github.com/jtheoof/swappy) — interactive screenshot editor
-- [`grim`](https://gitlab.freedesktop.org/emersion/grim) — Wayland screenshot capture
-- [`slurp`](https://github.com/emersion/slurp) — Wayland interactive region selection
-- [`wl-clipboard`](https://github.com/bugaevc/wl-clipboard) — clipboard read/write
-- [`gpu-screen-recorder`](https://git.dec05eba.com/gpu-screen-recorder/about) — hardware-accelerated screen recorder
-- [`ffmpeg`](https://ffmpeg.org/) — video frame extraction
-- [`papirus-folders`](https://github.com/PapirusDevelopmentTeam/papirus-folders) — Papirus folder tinting
-- [`materialyoucolor-py`](https://github.com/Tuhin-th/materialyoucolor-py) — Material You M3 palette extraction
-- [`cliphist`](https://github.com/sentriz/cliphist) — clipboard history manager
-- [`fuzzel`](https://codeberg.org/dnkl/fuzzel) — application and clipboard picker
+- [`caelestia-lib`](https://github.com/caelestia-dots/lib) - core functionality
+- [`qt6-base`](https://www.qt.io), `qt6-wayland`, `qt6-imageformats` - Qt runtime
+- [`dart-sass`](https://github.com/sass/dart-sass) - Discord theming
+- [`wl-clipboard`](https://github.com/bugaevc/wl-clipboard) - copying to clipboard
+- [`gpu-screen-recorder`](https://git.dec05eba.com/gpu-screen-recorder/about) - screen recording
+- [`xdg-utils`](https://www.freedesktop.org/wiki/Software/xdg-utils) - opening recordings
+- [`cliphist`](https://github.com/sentriz/cliphist) - clipboard history
+- [`fuzzel`](https://codeberg.org/dnkl/fuzzel) - clipboard history/emoji picker
+- [`ffmpeg`](https://ffmpeg.org) - video wallpaper detection and colour generation
+- [`ftxui`](https://github.com/ArthurSonzogni/FTXUI) - terminal UI for `install`/`update`/`edit`
+- [`git`](https://git-scm.com) - installing/updating the dotfiles
 
 </details>
 
 ## Installation
 
-### Quick Install
+### Arch linux
 
-```bash
-git clone https://github.com/vacuited/cli.git
+The CLI is available from the AUR as `caelestia-cli`. You can install it with an AUR helper
+like [`paru`](https://github.com/Morganamilo/paru) or manually downloading the PKGBUILD and running `makepkg -si`.
+
+A package following the latest commit also exists as `caelestia-cli-git`. This is bleeding edge
+and likely to be unstable/have bugs. Regular users are recommended to use the stable package
+(`caelestia-cli`).
+
+### Nix
+
+You can run the CLI directly via `nix run`:
+
+```sh
+nix run github:caelestia-dots/cli
+```
+
+Or add it to your system configuration:
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
+
+    caelestia-cli = {
+      url = "github:caelestia-dots/cli";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+}
+```
+
+The package is available as `caelestia-cli.packages.<system>.default`, which can be added to your
+`environment.systemPackages`, `users.users.<username>.packages`, `home.packages` if using home-manager,
+or a devshell. The CLI can then be used via the `caelestia` command.
+
+> [!TIP]
+> The default package does not have the shell enabled by default, which is required for full functionality.
+> To enable the shell, use the `with-shell` package. This is the recommended installation method, as
+> the CLI exposes the shell via the `shell` subcommand, meaning there is no need for the shell package
+> to be exposed.
+
+For home-manager, you can also use the Caelestia's home manager module (explained in
+[configuring](https://github.com/caelestia-dots/shell?tab=readme-ov-file#home-manager-module)) that
+installs and configures the shell and the CLI.
+
+### Manual installation
+
+Install all [dependencies](#dependencies), then install
+[`cmake`](https://cmake.org) and [`ninja`](https://ninja-build.org).
+
+e.g. via an AUR helper (paru)
+
+```sh
+paru -S caelestia-lib qt6-base qt6-wayland qt6-imageformats dart-sass wl-clipboard gpu-screen-recorder xdg-utils cliphist fuzzel ffmpeg ftxui git cmake ninja
+```
+
+Now, clone the repo, `cd` into it, configure and build it with CMake, then
+install it. This also installs the `fish` completions.
+
+```sh
+git clone https://github.com/caelestia-dots/cli.git
 cd cli
-./install.sh
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build
+sudo cmake --install build
 ```
 
-Checks dependencies (installs missing ones on Arch-based distros), builds the wheel, installs to `~/.local`, and sets up fish completions. Options: `-y`/`--yes`, `--skip-deps`, `--with-optional`, `--prefix <dir>`, `--python <bin>`, `--no-path`, `--uninstall`, `--dry-run`.
+## Usage
 
-### User Environment Installation
+All subcommands/options can be explored via the help flag.
 
-Build the Python wheel and install into `~/.local`:
+```
+$ caelestia -h
+usage: caelestia [-h] [-v] [-j] COMMAND ...
 
-```bash
-# Clean previous builds
-rm -rf dist/*.whl
+The official CLI for Caelestia
 
-# Build wheel package
-python -m build --wheel
+commands:
+  shell       manage the shell
+  toggle      toggle a special workspace
+  app         launch a default app
+  scheme      manage the colour scheme
+  screenshot  take a screenshot
+  record      manage screen recording
+  clipboard   clipboard history
+  emoji       emoji/glyph utilities
+  wallpaper   manage the wallpaper
+  install     install the Caelestia dotfiles
+  update      update the Caelestia dotfiles
+  edit        change the components of the Caelestia dotfiles
+  tui-demo    try the install/update terminal UI with fixed data
 
-# Install into ~/.local
-python -m installer --overwrite-existing --prefix ~/.local dist/*.whl
+options:
+  -h, --help     show this help message and exit
+  -v, --version  print the current version
+  -j, --json     print machine-readable output
 ```
 
-### Shell Completions
+### User templates
 
-For Fish shell:
-```fish
-cp completions/caelestia.fish ~/.config/fish/completions/caelestia.fish
-```
+Custom user templates can be defined in `~/.config/caelestia/templates/`.
 
-For Bash or system-wide installation:
-```bash
-sudo cp completions/caelestia.fish /usr/share/fish/vendor_completions.d/caelestia.fish
-```
-
-## Permissions & Hardware Setup
-
-### Hardware Control Helper
-Hardware profile transitions (including switching out of HP Victus proprietary `cool` profile) execute via `/usr/local/bin/caelestia-hardware-helper` backed by a Polkit rule to permit zero-password execution.
-
-### Automatic Folder Tinting
-To allow automatic Papirus folder recoloring without entering a password:
-
-```bash
-echo "$USER ALL=(ALL) NOPASSWD: $(which papirus-folders)" | sudo tee /etc/sudoers.d/papirus-folders
-sudo chmod 440 /etc/sudoers.d/papirus-folders
-```
-
-## Subcommands Reference
-
-Explore all subcommands via `caelestia -h`.
-
-| Subcommand | Description | Primary Options / Flags |
-| :--- | :--- | :--- |
-| `shell` | Start, stop, reload, or send messages to the Quickshell daemon | `-d` (detach), `-r` (restart), `-k` (kill) |
-| `toggle` | Toggle special workspaces and shell drawers | `<panel>` (`sidebar`, `dashboard`, `utilities`) |
-| `scheme` | Generate and apply dynamic color schemes | `-w <image>`, `-s <style>` |
-| `search` | Capture an interactive screen region and search online | |
-| `screenshot` | Capture screen with edit, copy, or save actions | `-m <mode>` (`region`, `screen`), `-e`, `-c`, `-s` |
-| `record` | Record screen with configurable FPS and audio | `-f <fps>`, `-s` (stop) |
-| `clipboard` | Open clipboard history selection menu | |
-| `emoji` | Launch emoji and glyph picker | |
-| `wallpaper` | Apply static or animated wallpapers with palette extraction | `<path>`, `-r` (random) |
-| `resizer` | Run window resizer daemon | |
-| `hardware` | Inspect telemetry and switch profiles, fan curves, and refresh rates | `status`, `profile`, `fans`, `rate`, `boost` |
-
-## User Templates
-
-Custom theme templates can be placed in `~/.config/caelestia/templates/`.
-
-### Syntax
+#### Template syntax
 
 `{{ <color>.<format> }}`
 
-- `<color>` is a theme color role derived from Material You (e.g. `primary`, `secondary`, `surface`, `background`).
-- `<format>` is the output format: `hex`, `rgb`, `hsl`, or single channels (`red`, `green`, `blue`, `hue`, `saturation`, `lightness`).
+- `<color>` is a theme color role derived from the Material You color system (e.g. `primary`, `secondary`, `background`)
+- `<format>` is the output format: `hex`, `rgb`, `hsl`, or a single channel (`red`, `green`, `blue`, `hue`, `saturation`, `lightness`)
 
-Output theme files are written to `~/.local/state/caelestia/theme/`.
+#### Examples
 
-## Configuration
+- `{{ primary.hex }}` outputs `3f4ba2`
+- `{{ primary.rgb }}` outputs `rgb(193, 132, 207)`
+- `{{ primary.red }}` outputs `193`
+- `{{ primary.hsl }}` outputs `hsl(268,41%,66%)`
+- `{{ primary.hue }}` outputs `268`
 
-All CLI settings reside in `~/.config/caelestia/cli.json`.
+Output files are written to `~/.local/state/caelestia/theme/`. You can symlink them to your desired locations.
 
-<details><summary>Example cli.json configuration</summary>
+## Configuring
+
+All configuration options are in `~/.config/caelestia/cli.json`.
+
+<details><summary>Example configuration</summary>
 
 ```json
 {
-    "screenshot": {
-        "app": "swappy",
-        "action": "edit",
-        "regionAction": "edit",
-        "fullscreenAction": "notify",
-        "copyOnSave": true
-    },
     "record": {
-        "refreshRate": 144,
         "extraArgs": []
+    },
+    "wallpaper": {
+        "postHook": "echo $WALLPAPER_PATH $SCHEME_NAME $SCHEME_FLAVOUR $SCHEME_MODE $SCHEME_VARIANT $SCHEME_COLOURS"
     },
     "theme": {
         "enableTerm": true,
         "enableHypr": true,
+        "enableDiscord": true,
+        "enableSpicetify": true,
+        "enablePandora": true,
+        "enableFuzzel": true,
+        "enableBtop": true,
+        "enableNvtop": true,
+        "enableHtop": true,
         "enableGtk": true,
         "enableQt": true,
+        "enableWarp": true,
+        "enableChromium": true,
+        "enableZed": true,
+        "enableCava": true,
+        "iconTheme": "Papirus-Dark",
+        "iconThemeLight": "Papirus-Light",
         "iconThemeDark": "Papirus-Dark",
-        "iconThemeLight": "Papirus-Light"
+        "postHook": "echo $SCHEME_NAME $SCHEME_FLAVOUR $SCHEME_MODE $SCHEME_VARIANT $SCHEME_COLOURS"
     },
-    "wallpaper": {
-        "postHook": ""
+    "toggles": {
+        "communication": {
+            "discord": {
+                "enable": true,
+                "match": [{ "class": "discord" }],
+                "command": ["discord"],
+                "move": true
+            },
+            "whatsapp": {
+                "enable": true,
+                "match": [{ "class": "whatsapp" }],
+                "move": true
+            }
+        },
+        "music": {
+            "spotify": {
+                "enable": true,
+                "match": [{ "class": "Spotify" }, { "initialTitle": "Spotify" }, { "initialTitle": "Spotify Free" }],
+                "command": ["spicetify", "watch", "-s"],
+                "move": true
+            },
+            "feishin": {
+                "enable": true,
+                "match": [{ "class": "feishin" }],
+                "move": true
+            }
+        },
+        "sysmon": {
+            "btop": {
+                "enable": true,
+                "match": [{ "class": "btop", "title": "btop", "workspace": { "name": "special:sysmon" } }],
+                "command": ["foot", "-a", "btop", "-T", "btop", "fish", "-C", "exec btop"]
+            }
+        },
+        "todo": {
+            "todoist": {
+                "enable": true,
+                "match": [{ "class": "Todoist" }],
+                "command": ["todoist"],
+                "move": true
+            }
+        }
+    },
+    "dots": {
+        "url": "https://github.com/caelestia-dots/caelestia.git",
+        "branch": "main"
     }
 }
 ```
 
 </details>
-
-## Credits
-
-| Project | Upstream / Source | Contribution |
-| :--- | :--- | :--- |
-| **caelestia-cli** | [caelestia-dots/cli](https://github.com/caelestia-dots/cli) | Original backend utility, IPC commands, and scheme engine |
-| **gpu-screen-recorder** | [gpu-screen-recorder](https://git.dec05eba.com/gpu-screen-recorder) | High-performance hardware video capture |
-| **Papirus Icon Theme** | [PapirusDevelopmentTeam/papirus-icon-theme](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme) | Folder icons and recoloring automation scripts |
