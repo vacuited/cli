@@ -277,6 +277,21 @@ EOF
     fi
 fi
 
+# Systemd user environment PATH for login sessions
+if [ "$NO_PATH" -eq 0 ] && [ "$PREFIX" = "$HOME/.local" ]; then
+    _env_dir="$CONFIG_HOME/environment.d"
+    _env_file="$_env_dir/10-vacuited-path.conf"
+    if [ ! -f "$_env_file" ]; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            info "[dry-run] would write $_env_file (PATH=$HOME/.local/bin:\$PATH)"
+        else
+            mkdir -p "$_env_dir"
+            printf '# Managed by vacuited-cli install.sh\nPATH=%s:$PATH\n' "$HOME/.local/bin" > "$_env_file"
+            info "Configured systemd user environment PATH in $_env_file"
+        fi
+    fi
+fi
+
 # Login shim (C++ binary — no Python version check required)
 if [ "$NO_PATH" -eq 0 ] && [ "${VACUITED_FROM_SHELL_INSTALLER:-0}" != "1" ] && [ "$PREFIX" = "$HOME/.local" ] && [ -n "$SUDO" ]; then
     shim_path="/usr/local/bin/caelestia"
@@ -317,6 +332,49 @@ if [ "$DRY_RUN" -eq 0 ]; then
     [ -x "$PREFIX/bin/caelestia" ] || die "Install check failed: $PREFIX/bin/caelestia missing."
     "$PREFIX/bin/caelestia" -v >/dev/null || die "Install check failed: 'caelestia -v' returned an error."
     "$PREFIX/bin/caelestia" hardware status --json >/dev/null || die "Install check failed: 'caelestia hardware status --json' returned an error."
+
+    cli_git_rev="$(git -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null || true)"
+    cli_ver="$("$PREFIX/bin/caelestia" -v 2>/dev/null | sed -nE 's/.*caelestia-cli[^ ]* ([0-9]+(\.[0-9]+)*).*/\1/p' | head -n1 || true)"
+    if [ -n "$cli_git_rev" ] && command -v python3 >/dev/null 2>&1; then
+        python3 - "$STATE_HOME/vacuited" "$cli_git_rev" "${cli_ver:-unknown}" <<'EOF' >/dev/null 2>&1 || true
+import fcntl, json, os, sys, tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+state_dir = Path(sys.argv[1])
+commit, version, stamp = sys.argv[2], sys.argv[3], datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+meta_path = state_dir / "install-meta.json"
+lock_path = state_dir / ".meta.lock"
+state_dir.mkdir(parents=True, exist_ok=True)
+with lock_path.open("w", encoding="utf-8") as lock_fh:
+    fcntl.flock(lock_fh, fcntl.LOCK_EX)
+    try:
+        try:
+            data = json.loads(meta_path.read_text(encoding="utf-8"))
+        except Exception:
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        data.setdefault("schema", 1)
+        data.setdefault("shell", {"commit": "", "pluginCommit": "", "version": "", "installedAt": ""})
+        cli = data.get("cli") if isinstance(data.get("cli"), dict) else {}
+        cli["commit"] = commit
+        if version and version != "unknown":
+            cli["version"] = version
+        cli["installedAt"] = stamp
+        data["cli"] = cli
+        data.setdefault("lastCheckedAt", "")
+        data.setdefault("justUpdated", None)
+        fd, tmp = tempfile.mkstemp(prefix=".install-meta.json.", dir=str(state_dir))
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            json.dump(data, out, indent=2)
+            out.write("\n")
+        os.replace(tmp, meta_path)
+    finally:
+        fcntl.flock(lock_fh, fcntl.LOCK_UN)
+EOF
+    fi
+
     log "Installed vacuited-cli ($PREFIX/bin/caelestia)."
 fi
 

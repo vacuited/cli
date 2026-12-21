@@ -1,6 +1,18 @@
-# caelestia-cli
+# vacuited-cli
 
-The official CLI for Caelestia.
+Vacuited fork of the C++ [`caelestia-dots/cli`](https://github.com/caelestia-dots/cli) v2 CLI.
+
+Adds custom `hardware` (HP Victus/OMEN telemetry & controls) and `search` (Google Lens region search) subcommands, plus custom schemes (`astra`) and templates (`hyprtoolkit.conf`, `limusic.css`, `spotifast.json`, `gtk-3.0.css`, `gtk-4.0.css`) deployed to `~/.config/caelestia/themes/`.
+
+## Quick install
+
+```fish
+git clone https://github.com/vacuited/cli.git
+cd cli
+./install.sh
+```
+
+Installs the C++ binary to `~/.local/bin/caelestia`, fish completions, custom templates/schemes, and updates `~/.local/state/vacuited/install-meta.json`. Requires [`caelestia-lib`](https://github.com/caelestia-dots/lib).
 
 <details><summary id="dependencies">External dependencies</summary>
 
@@ -108,6 +120,8 @@ commands:
   clipboard   clipboard history
   emoji       emoji/glyph utilities
   wallpaper   manage the wallpaper
+  hardware    HP Victus/OMEN hardware status and controls
+  search      reverse image search (Google Lens)
   install     install the Caelestia dotfiles
   update      update the Caelestia dotfiles
   edit        change the components of the Caelestia dotfiles
