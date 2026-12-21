@@ -54,6 +54,9 @@ int choose(const QStringList& fuzzelArgs, const parser::Context& context, QByteA
 int pick(const parser::NoArgs& args, const parser::Context& context) {
     Q_UNUSED(args);
 
+    if (QProcess::execute(u"qs"_s, { u"-c"_s, u"caelestia"_s, u"ipc"_s, u"call"_s, u"launcher"_s, u"openClipboard"_s }) == 0)
+        return 0;
+
     QByteArray chosen;
     if (const auto exit = choose({ u"--placeholder=Type to search clipboard"_s }, context, chosen); exit != 0)
         return exit;

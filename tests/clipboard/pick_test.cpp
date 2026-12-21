@@ -33,6 +33,31 @@ private slots:
                         "wl-copy:decoded:1\thello world\n"_s);
     }
 
+    void prefersShellIpcWhenAvailable() {
+        installTool(u"qs"_s, R"(echo "qs $*" >> "$FAKE_LOG"
+exit 0
+)");
+        const auto result = pick();
+        QCOMPARE(result.exit, 0);
+        QVERIFY(result.err.isEmpty());
+        QCOMPARE(log(), u"qs -c caelestia ipc call launcher openClipboard\n"_s);
+        QVERIFY(QFile::remove(m_bin.filePath(u"qs"_s)));
+    }
+
+    void fallsBackToFuzzelWhenShellIpcFails() {
+        installTool(u"qs"_s, R"(echo "qs $*" >> "$FAKE_LOG"
+exit 1
+)");
+        const auto result = pick();
+        QCOMPARE(result.exit, 0);
+        QCOMPARE(log(), u"qs -c caelestia ipc call launcher openClipboard\n"
+                        "cliphist list\n"
+                        "fuzzel --dmenu --placeholder=Type to search clipboard\n"
+                        "cliphist decode\n"
+                        "wl-copy:decoded:1\thello world\n"_s);
+        QVERIFY(QFile::remove(m_bin.filePath(u"qs"_s)));
+    }
+
     void passesThroughFuzzelExit() {
         qputenv("FUZZEL_EXIT", "2");
         const auto result = pick();

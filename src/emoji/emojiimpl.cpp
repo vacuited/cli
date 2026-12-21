@@ -56,6 +56,9 @@ int list(const parser::NoArgs& args, const parser::Context& context) {
 int pick(const parser::NoArgs& args, const parser::Context& context) {
     Q_UNUSED(args);
 
+    if (QProcess::execute(u"qs"_s, { u"-c"_s, u"caelestia"_s, u"ipc"_s, u"call"_s, u"launcher"_s, u"openEmoji"_s }) == 0)
+        return 0;
+
     QProcess fuzzel;
     fuzzel.setProcessChannelMode(QProcess::ForwardedErrorChannel);
     const auto exit = run(fuzzel, u"fuzzel"_s, { u"--dmenu"_s, u"--placeholder=Type to search emojis"_s }, data());

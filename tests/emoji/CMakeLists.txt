@@ -1,4 +1,5 @@
 create_test(emoji list)
+create_test(emoji pick)
 
 if(CAELESTIA_DEV_COMMANDS)
     create_test(emoji fetch)
