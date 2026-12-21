@@ -235,17 +235,17 @@ if [ -d "$SCRIPT_DIR/data/vacuited" ]; then
         run install -Dm644 "$SCRIPT_DIR/data/vacuited/schemes/astra/default/dark.txt" \
             "$CONFIG_HOME/caelestia/schemes/astra/default/dark.txt"
     fi
-    for tpl in hyprtoolkit.conf limusic.css spotifast.json; do
+    for tpl in hyprtoolkit.conf limusic.css spotifast.json gtk-3.0.css gtk-4.0.css; do
         if [ -f "$SCRIPT_DIR/data/vacuited/templates/$tpl" ]; then
             run install -Dm644 "$SCRIPT_DIR/data/vacuited/templates/$tpl" \
-                "$CONFIG_HOME/caelestia/templates/$tpl"
+                "$CONFIG_HOME/caelestia/themes/$tpl"
         fi
     done
 
     if [ "$DRY_RUN" -eq 1 ]; then
-        info "[dry-run] would merge custom entries into $CONFIG_HOME/caelestia/templates/templates.json"
+        info "[dry-run] would merge custom entries into $CONFIG_HOME/caelestia/themes/templates.json"
     elif command -v python3 >/dev/null 2>&1; then
-        python3 - "$CONFIG_HOME/caelestia/templates/templates.json" <<'EOF'
+        python3 - "$CONFIG_HOME/caelestia/themes/templates.json" <<'EOF'
 import json, sys
 from pathlib import Path
 
@@ -262,6 +262,8 @@ desired = [
     {"from": "hyprtoolkit.conf", "to": ".config/hypr/hyprtoolkit.conf"},
     {"from": "limusic.css", "to": ".config/limusic/matugen.css"},
     {"from": "spotifast.json", "to": ".config/spotifast/themes/Caelestia.json"},
+    {"from": "gtk-3.0.css", "to": ".config/gtk-3.0/gtk.css"},
+    {"from": "gtk-4.0.css", "to": ".config/gtk-4.0/gtk.css"},
 ]
 seen = {(e.get("from"), e.get("to")) for e in entries if isinstance(e, dict)}
 for item in desired:

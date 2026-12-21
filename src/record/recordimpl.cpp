@@ -7,6 +7,7 @@
 #include <qjsonobject.h>
 #include <qprocess.h>
 #include <qregularexpression.h>
+#include <qstandardpaths.h>
 #include <qtextstream.h>
 #include <qthread.h>
 #include <qurl.h>
@@ -82,6 +83,23 @@ std::optional<QStringList> extraArgs() {
     return args;
 }
 
+std::optional<int> configuredRefreshRate(bool* ok) {
+    *ok = true;
+    const auto value = config::Config::instance().value(u"record.refreshRate");
+    if (value.isUndefined() || value.isNull())
+        return 0;
+    if (!value.isDouble()) {
+        *ok = false;
+        return std::nullopt;
+    }
+    const auto rate = static_cast<int>(std::lround(value.toDouble()));
+    if (rate <= 0) {
+        *ok = false;
+        return std::nullopt;
+    }
+    return rate;
+}
+
 std::variant<QRect, int> getRegion(const StartArgs& args, bool json) {
     if (!args.geometry.isEmpty()) {
         const auto region = common::parseGeometry(args.geometry);
@@ -107,11 +125,16 @@ std::variant<recorder::Options, int> resolveOptions(const StartArgs& args, const
     if (!extra)
         return common::printError(u"Config option 'record.extraArgs' should be an array"_s, context.json);
 
+    bool rateOk = true;
+    const auto overrideFps = configuredRefreshRate(&rateOk);
+    if (!rateOk)
+        return common::printError(u"Config option 'record.refreshRate' should be a positive number"_s, context.json);
+
     recorder::Options options{
         .output = recordingPath(),
         .monitor = {},
         .region = {},
-        .fps = 0,
+        .fps = overrideFps.value_or(0),
         .audio = args.sound,
         .extraArgs = *extra,
     };
@@ -124,7 +147,8 @@ std::variant<recorder::Options, int> resolveOptions(const StartArgs& args, const
 
         const auto& region = std::get<QRect>(picked);
         options.region = u"%1x%2+%3+%4"_s.arg(region.width()).arg(region.height()).arg(region.x()).arg(region.y());
-        options.fps = regionRefreshRate(monitors, region);
+        if (options.fps == 0)
+            options.fps = regionRefreshRate(monitors, region);
         return options;
     }
 
@@ -132,7 +156,8 @@ std::variant<recorder::Options, int> resolveOptions(const StartArgs& args, const
         const auto monitor = value.toObject();
         if (monitor.value(u"focused").toBool()) {
             options.monitor = monitor.value(u"name").toString();
-            options.fps = refreshRate(monitor);
+            if (options.fps == 0)
+                options.fps = refreshRate(monitor);
             break;
         }
     }
@@ -198,6 +223,11 @@ int stopRecording(bool quiet, bool clipboard, const parser::Context& context) {
 int start(const StartArgs& args, const parser::Context& context) {
     if (recorder::state().running)
         return common::printError(u"A recording is already running"_s, context.json);
+
+    if (QStandardPaths::findExecutable(u"gpu-screen-recorder"_s).isEmpty())
+        return fail(u"Recording failed"_s,
+            u"'gpu-screen-recorder' is not installed. Install gpu-screen-recorder to enable screen recording."_s,
+            args.quiet, context.json);
 
     const auto resolved = resolveOptions(args, context);
     if (const auto* exit = std::get_if<int>(&resolved))

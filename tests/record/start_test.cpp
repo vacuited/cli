@@ -181,6 +181,51 @@ private slots:
         QVERIFY(recorder::state().running);
         QCOMPARE(recorderLine(), u"gpu-screen-recorder -w DP-1 -f 144 -o %1"_s.arg(outputPath()));
     }
+
+    void failsWhenRecorderMissing() {
+        const auto savedPath = qgetenv("PATH");
+        const auto recorderPath = m_bin.filePath(u"gpu-screen-recorder"_s);
+        const auto backupPath = m_bin.filePath(u"gpu-screen-recorder.bak"_s);
+        QVERIFY(QFile::rename(recorderPath, backupPath));
+        const auto restore = qScopeGuard([&] {
+            QFile::rename(backupPath, recorderPath);
+            qputenv("PATH", savedPath);
+        });
+
+        const auto result = startCmd({});
+        QCOMPARE(result.exit, 1);
+        QVERIFY(result.err.contains(u"gpu-screen-recorder"_s));
+        QVERIFY(result.err.contains(u"not installed"_s));
+        QVERIFY(log().contains(u"gpu-screen-recorder"_s));
+        QVERIFY(!recorder::state().running);
+    }
+
+    void usesConfiguredRefreshRate() {
+        serveMonitors();
+        writeFile(config::Config::configPath(), R"({"record":{"refreshRate":60}})");
+        config::Config::instance().reload();
+        const auto restore = qScopeGuard([&] {
+            writeFile(config::Config::configPath(), k_configFixture);
+            config::Config::instance().reload();
+        });
+
+        QCOMPARE(startCmd({}).exit, 0);
+        QCOMPARE(recorderLine(), u"gpu-screen-recorder -w DP-1 -f 60 -o %1"_s.arg(outputPath()));
+    }
+
+    void rejectsInvalidRefreshRate() {
+        writeFile(config::Config::configPath(), R"({"record":{"refreshRate":"not-a-number"}})");
+        config::Config::instance().reload();
+        const auto restore = qScopeGuard([&] {
+            writeFile(config::Config::configPath(), k_configFixture);
+            config::Config::instance().reload();
+        });
+
+        const auto result = startCmd({});
+        QCOMPARE(result.exit, 1);
+        QVERIFY(result.err.contains(u"record.refreshRate"_s));
+        QVERIFY(!recorder::state().running);
+    }
 };
 
 } // namespace
