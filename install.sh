@@ -175,6 +175,11 @@ elif [ "$IS_ARCH" -eq 1 ]; then
     aur_need=()
     read_list pac_need < <(pac_missing "${PAC_REQUIRED[@]}")
     read_list aur_need < <(pac_missing "${AUR_REQUIRED[@]}")
+    if [ ! -f /usr/lib/cmake/caelestia/caelestiaConfig.cmake ] && [ ! -f /usr/local/lib/cmake/caelestia/caelestiaConfig.cmake ]; then
+        if [ -n "$(pac_missing caelestia-lib)" ]; then
+            aur_need+=(caelestia-lib)
+        fi
+    fi
     if [ ${#pac_need[@]} -eq 0 ] && [ ${#aur_need[@]} -eq 0 ]; then
         log "All required dependencies are installed."
     else
