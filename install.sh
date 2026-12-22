@@ -91,6 +91,8 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$PREFIX" ] || die "--prefix cannot be empty."
+PREFIX="$(readlink -m "$PREFIX" 2>/dev/null || printf '%s' "${PREFIX%/}")"
+[ -n "$PREFIX" ] || PREFIX="/"
 [ "${EUID:-$(id -u)}" -ne 0 ] || die "Do not run as root. The script uses sudo/doas only where needed."
 
 if command -v sudo >/dev/null 2>&1; then
@@ -138,9 +140,15 @@ YES_FLAG=()
 if [ "$UNINSTALL" -eq 1 ]; then
     echo "=== Uninstalling vacuited-cli ==="
     confirm "Remove caelestia CLI from $PREFIX and fish completions?" y || exit 0
-    [ -e "$PREFIX/bin/caelestia" ] || [ -L "$PREFIX/bin/caelestia" ] && run rm -f "$PREFIX/bin/caelestia"
-    [ -e "$CONFIG_HOME/fish/completions/caelestia.fish" ] && run rm -f "$CONFIG_HOME/fish/completions/caelestia.fish"
-    [ -e "$PREFIX/share/fish/vendor_completions.d/caelestia.fish" ] && run rm -f "$PREFIX/share/fish/vendor_completions.d/caelestia.fish"
+    if [ -e "$PREFIX/bin/caelestia" ] || [ -L "$PREFIX/bin/caelestia" ]; then
+        run rm -f "$PREFIX/bin/caelestia"
+    fi
+    if [ -e "$CONFIG_HOME/fish/completions/caelestia.fish" ]; then
+        run rm -f "$CONFIG_HOME/fish/completions/caelestia.fish"
+    fi
+    if [ -e "$PREFIX/share/fish/vendor_completions.d/caelestia.fish" ]; then
+        run rm -f "$PREFIX/share/fish/vendor_completions.d/caelestia.fish"
+    fi
     if [ -f /usr/local/bin/caelestia ] && grep -qF '# vacuited-cli-shim' /usr/local/bin/caelestia 2>/dev/null && [ -n "$SUDO" ]; then
         run_priv rm -f /usr/local/bin/caelestia
     fi
@@ -175,6 +183,11 @@ elif [ "$IS_ARCH" -eq 1 ]; then
     aur_need=()
     read_list pac_need < <(pac_missing "${PAC_REQUIRED[@]}")
     read_list aur_need < <(pac_missing "${AUR_REQUIRED[@]}")
+    if [ -n "$(pac_missing 'ftxui>=7')" ] && pacman -Q ftxui >/dev/null 2>&1; then
+        ftxui_ver="$(pacman -Q ftxui 2>/dev/null | awk '{print $2}' || true)"
+        warn "Installed ftxui (${ftxui_ver:-unknown}) is older than required version 7; it will be upgraded."
+        aur_need+=(ftxui)
+    fi
     if [ ! -f /usr/lib/cmake/caelestia/caelestiaConfig.cmake ] && [ ! -f /usr/local/lib/cmake/caelestia/caelestiaConfig.cmake ]; then
         if [ -n "$(pac_missing caelestia-lib)" ]; then
             aur_need+=(caelestia-lib)
@@ -212,15 +225,50 @@ else
 fi
 
 if [ ! -f /usr/lib/cmake/caelestia/caelestiaConfig.cmake ] && [ ! -f /usr/local/lib/cmake/caelestia/caelestiaConfig.cmake ]; then
-    die "caelestia-lib not found. Build and install https://github.com/caelestia-dots/lib first."
+    if [ "$DRY_RUN" -eq 1 ]; then
+        warn "(dry-run) caelestia-lib not found yet (would need to be installed before building)."
+    else
+        die "caelestia-lib not found. Build and install https://github.com/caelestia-dots/lib first."
+    fi
 fi
 
-log "Configuring and building vacuited-cli..."
+CLI_VERSION="1.1.4"
+CLI_GIT_REV="unknown"
+detect_git_meta() {
+    local git_top="" v=""
+    git_top="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null || true)"
+    if [ -n "$git_top" ]; then
+        git_top="$(readlink -f "$git_top" 2>/dev/null || printf '%s' "$git_top")"
+    fi
+    if [ "$git_top" = "$SCRIPT_DIR" ]; then
+        v="$(git -C "$SCRIPT_DIR" describe --tags --abbrev=0 2>/dev/null || true)"
+        v="${v#v}"
+        if [[ "$v" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]]; then
+            CLI_VERSION="$v"
+        fi
+        CLI_GIT_REV="$(git -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null || echo unknown)"
+    fi
+}
+detect_git_meta
+
+log "Configuring and building vacuited-cli (version $CLI_VERSION, revision ${CLI_GIT_REV:0:9})..."
+if [ -f "$BUILD_DIR/CMakeCache.txt" ]; then
+    if ! grep -qxF "CMAKE_HOME_DIRECTORY:INTERNAL=$SCRIPT_DIR" "$BUILD_DIR/CMakeCache.txt" \
+        || ! grep -qxF "CMAKE_GENERATOR:INTERNAL=Ninja" "$BUILD_DIR/CMakeCache.txt" \
+        || ! grep -qxF "CMAKE_INSTALL_PREFIX:PATH=$PREFIX" "$BUILD_DIR/CMakeCache.txt"; then
+        info "Resetting stale CMake build cache ($BUILD_DIR)..."
+        run rm -rf "$BUILD_DIR"
+    fi
+fi
+run mkdir -p "$BUILD_DIR"
 run cmake -S "$SCRIPT_DIR" -B "$BUILD_DIR" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$PREFIX" \
-    -DBUILD_TESTING=OFF
-run cmake --build "$BUILD_DIR" -j "$(nproc)"
+    -DBUILD_TESTING=OFF \
+    -DVERSION="$CLI_VERSION" \
+    -DGIT_REVISION="$CLI_GIT_REV" \
+    -DDISTRIBUTOR=vacuited
+run cmake --build "$BUILD_DIR" -j "$(nproc 2>/dev/null || echo 4)"
 
 log "Installing to $PREFIX..."
 run cmake --install "$BUILD_DIR"
@@ -338,8 +386,12 @@ if [ "$DRY_RUN" -eq 0 ]; then
     "$PREFIX/bin/caelestia" -v >/dev/null || die "Install check failed: 'caelestia -v' returned an error."
     "$PREFIX/bin/caelestia" hardware status --json >/dev/null || die "Install check failed: 'caelestia hardware status --json' returned an error."
 
-    cli_git_rev="$(git -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null || true)"
-    cli_ver="$("$PREFIX/bin/caelestia" -v 2>/dev/null | sed -nE 's/.*caelestia-cli[^ ]* ([0-9]+(\.[0-9]+)*).*/\1/p' | head -n1 || true)"
+    cli_git_rev=""
+    if [ "$CLI_GIT_REV" != "unknown" ]; then
+        cli_git_rev="$CLI_GIT_REV"
+    fi
+    cli_ver="$(XDG_DATA_DIRS="$PREFIX/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" "$PREFIX/bin/caelestia" -v 2>/dev/null | sed -nE 's/.*caelestia-cli[^ ]* ([0-9]+(\.[0-9]+)*).*/\1/p' | head -n1 || true)"
+    [ -n "$cli_ver" ] || cli_ver="$CLI_VERSION"
     if [ -n "$cli_git_rev" ] && command -v python3 >/dev/null 2>&1; then
         python3 - "$STATE_HOME/vacuited" "$cli_git_rev" "${cli_ver:-unknown}" <<'EOF' >/dev/null 2>&1 || true
 import fcntl, json, os, sys, tempfile
@@ -381,6 +433,18 @@ EOF
     fi
 
     log "Installed vacuited-cli ($PREFIX/bin/caelestia)."
+
+    active_bin="$(command -v caelestia 2>/dev/null || true)"
+    if [ -n "$active_bin" ]; then
+        active_real="$(readlink -f "$active_bin" 2>/dev/null || printf '%s' "$active_bin")"
+        prefix_real="$(readlink -f "$PREFIX/bin/caelestia" 2>/dev/null || printf '%s' "$PREFIX/bin/caelestia")"
+        if [ "$active_real" != "$prefix_real" ]; then
+            if ! { [ "$PREFIX" = "$HOME/.local" ] && [ -f "$active_bin" ] && grep -qF '# vacuited-cli-shim' "$active_bin" 2>/dev/null; }; then
+                warn "'caelestia' in PATH currently resolves to $active_bin (shadowing $PREFIX/bin/caelestia)."
+                warn "Ensure $PREFIX/bin precedes $(dirname "$active_bin") in PATH (or remove the conflicting package)."
+            fi
+        fi
+    fi
 fi
 
 if compgen -G "/sys/devices/platform/hp-wmi/hwmon/hwmon*/pwm1_enable" >/dev/null \

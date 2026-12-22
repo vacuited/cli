@@ -3,6 +3,31 @@ cmake_minimum_required(VERSION 3.25)
 project(caelestia-cli LANGUAGES CXX)
 
 find_package(caelestia REQUIRED)
+# Fall back cleanly when building from a tagless/shallow clone or tarball.
+if(NOT DEFINED VERSION)
+    execute_process(COMMAND git describe --tags --abbrev=0
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE _caelestia_git_tag
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+    if("${_caelestia_git_tag}" STREQUAL "")
+        set(VERSION "1.1.4")
+    endif()
+    unset(_caelestia_git_tag)
+endif()
+if(NOT DEFINED GIT_REVISION)
+    execute_process(COMMAND git rev-parse HEAD
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE _caelestia_git_rev
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+    if("${_caelestia_git_rev}" STREQUAL "")
+        set(GIT_REVISION "unknown")
+    endif()
+    unset(_caelestia_git_rev)
+endif()
 caelestia_setup()
 caelestia_setup_warnings()
 
