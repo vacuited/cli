@@ -176,18 +176,113 @@ detect_aur_helper() {
     return 1
 }
 
+find_ftxui_cmake_dir() {
+    local d
+    for d in \
+        /usr/lib/cmake/ftxui \
+        /usr/lib64/cmake/ftxui \
+        /usr/local/lib/cmake/ftxui \
+        /usr/local/lib64/cmake/ftxui \
+        /usr/lib/*-linux-gnu/cmake/ftxui; do
+        if [ -f "$d/ftxui-config.cmake" ]; then
+            printf '%s\n' "$d"
+            return 0
+        fi
+    done
+    return 1
+}
+
+ftxui_cmake_version() {
+    local ver_file="$1/ftxui-config-version.cmake"
+    [ -f "$ver_file" ] || return 1
+    awk -F'"' '/^[[:space:]]*set\(PACKAGE_VERSION "/ { print $2; exit }' "$ver_file"
+}
+
+ftxui_broken_static_lib() {
+    local cmake_dir="$1" libdir="" lib="" nm_out="" has_static=0
+    libdir="$(cd -P "$cmake_dir/../.." 2>/dev/null && pwd -P)" || return 1
+    if grep -qsE 'libftxui-(component|dom|screen)\.a([^[:alnum:]_.-]|$)' "$cmake_dir"/ftxui-targets*.cmake 2>/dev/null; then
+        has_static=1
+    elif [ -f "$libdir/libftxui-component.a" ] && [ ! -e "$libdir/libftxui-component.so" ]; then
+        has_static=1
+    fi
+    [ "$has_static" -eq 1 ] || return 1
+    command -v nm >/dev/null 2>&1 || return 1
+    for lib in libftxui-component.a libftxui-dom.a libftxui-screen.a; do
+        if [ -f "$libdir/$lib" ]; then
+            nm_out="$(nm -g --defined-only "$libdir/$lib" 2>/dev/null || true)"
+            if ! awk '$2 == "T" || $2 == "W" { found=1; exit } END { exit !found }' <<<"$nm_out"; then
+                printf '%s\n' "$libdir/$lib"
+                return 0
+            fi
+        fi
+    done
+    return 1
+}
+
+build_ninja_has_missing_ftxui() {
+    local ninja_file="$1/build.ninja" p="" refs=""
+    [ -f "$ninja_file" ] || return 1
+    refs="$(grep -oE '/usr(/local)?/lib[^[:space:]:"]*/libftxui-[^[:space:]:"]+' "$ninja_file" 2>/dev/null | sort -u || true)"
+    while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        if [ ! -e "$p" ]; then
+            return 0
+        fi
+    done <<<"$refs"
+    return 1
+}
+
+RESET_CLI_BUILD=0
+
 if [ "$SKIP_DEPS" -eq 1 ]; then
     warn "Skipping dependency installation (--skip-deps)."
 elif [ "$IS_ARCH" -eq 1 ]; then
     pac_need=()
     aur_need=()
+    ftxui_reinstall=0
+    ftxui_conflict_pkg=""
     read_list pac_need < <(pac_missing "${PAC_REQUIRED[@]}")
     read_list aur_need < <(pac_missing "${AUR_REQUIRED[@]}")
-    if [ -n "$(pac_missing 'ftxui>=7')" ] && pacman -Q ftxui >/dev/null 2>&1; then
-        ftxui_ver="$(pacman -Q ftxui 2>/dev/null | awk '{print $2}' || true)"
-        warn "Installed ftxui (${ftxui_ver:-unknown}) is older than required version 7; it will be upgraded."
-        aur_need+=(ftxui)
+
+    ftxui_queued=0
+    for _p in "${aur_need[@]+"${aur_need[@]}"}"; do
+        [ "$_p" = "ftxui" ] && ftxui_queued=1
+    done
+
+    if [ "$ftxui_queued" -eq 0 ]; then
+        _ftxui_dir="$(find_ftxui_cmake_dir || true)"
+        _ftxui_ver=""
+        [ -n "$_ftxui_dir" ] && _ftxui_ver="$(ftxui_cmake_version "$_ftxui_dir" || true)"
+        _ftxui_major="${_ftxui_ver%%.*}"
+        _ftxui_bad_a=""
+        [ -n "$_ftxui_dir" ] && _ftxui_bad_a="$(ftxui_broken_static_lib "$_ftxui_dir" || true)"
+        _has_ftxui_git=0
+        pacman -Q ftxui-git >/dev/null 2>&1 && _has_ftxui_git=1
+
+        if [ -n "$_ftxui_bad_a" ]; then
+            _ftxui_owner="$(pacman -Qoq "$_ftxui_bad_a" 2>/dev/null || true)"
+            warn "Installed ${_ftxui_owner:-ftxui} ($_ftxui_bad_a) has LTO-stripped/empty static archives that fail to link."
+            warn "Replacing with stable AUR 'ftxui' (shared libraries)."
+            aur_need+=(ftxui)
+            ftxui_queued=1
+            ftxui_reinstall=1
+            if [ "$_has_ftxui_git" -eq 1 ] || [ "$_ftxui_owner" = "ftxui-git" ]; then
+                ftxui_conflict_pkg="ftxui-git"
+            fi
+        elif [ -n "$(pac_missing 'ftxui>=7')" ]; then
+            if ! { [ -n "$_ftxui_ver" ] && [[ "$_ftxui_major" =~ ^[0-9]+$ ]] && [ "$_ftxui_major" -ge 7 ]; }; then
+                _pkg_info="$(pacman -Q ftxui 2>/dev/null || pacman -Q ftxui-git 2>/dev/null || true)"
+                warn "Installed ftxui (${_ftxui_ver:-${_pkg_info:-unknown}}) is older than required version 7; it will be upgraded."
+                aur_need+=(ftxui)
+                ftxui_queued=1
+                [ "$_has_ftxui_git" -eq 1 ] && ftxui_conflict_pkg="ftxui-git"
+            fi
+        fi
     fi
+
+    [ "$ftxui_queued" -eq 1 ] && RESET_CLI_BUILD=1
+
     if [ ! -f /usr/lib/cmake/caelestia/caelestiaConfig.cmake ] && [ ! -f /usr/local/lib/cmake/caelestia/caelestiaConfig.cmake ]; then
         if [ -n "$(pac_missing caelestia-lib)" ]; then
             aur_need+=(caelestia-lib)
@@ -197,12 +292,20 @@ elif [ "$IS_ARCH" -eq 1 ]; then
         log "All required dependencies are installed."
     else
         [ ${#pac_need[@]} -gt 0 ] && info "Missing (official repos): ${pac_need[*]}"
-        [ ${#aur_need[@]} -gt 0 ] && info "Missing (AUR): ${aur_need[*]}"
+        [ ${#aur_need[@]} -gt 0 ] && info "Missing/upgrade (AUR): ${aur_need[*]}"
         confirm "Install the missing packages?" y || die "Cannot continue without required dependencies."
         [ ${#pac_need[@]} -gt 0 ] && run_priv pacman -S --needed "${YES_FLAG[@]}" "${pac_need[@]}"
         if [ ${#aur_need[@]} -gt 0 ]; then
             detect_aur_helper || die "Install an AUR helper (paru/yay) and install: ${aur_need[*]}"
-            run "$AUR_HELPER" -S --needed "${YES_FLAG[@]}" "${aur_need[@]}"
+            if [ -n "$ftxui_conflict_pkg" ]; then
+                info "Removing conflicting $ftxui_conflict_pkg before installing stable ftxui..."
+                run_priv pacman -Rdd --noconfirm "$ftxui_conflict_pkg"
+            fi
+            if [ "$ftxui_reinstall" -eq 1 ] || [ -n "$ftxui_conflict_pkg" ]; then
+                run "$AUR_HELPER" -S "${YES_FLAG[@]}" "${aur_need[@]}"
+            else
+                run "$AUR_HELPER" -S --needed "${YES_FLAG[@]}" "${aur_need[@]}"
+            fi
         fi
     fi
 
@@ -232,6 +335,31 @@ if [ ! -f /usr/lib/cmake/caelestia/caelestiaConfig.cmake ] && [ ! -f /usr/local/
     fi
 fi
 
+_ftxui_dir="$(find_ftxui_cmake_dir || true)"
+if [ -n "$_ftxui_dir" ]; then
+    _ftxui_ver="$(ftxui_cmake_version "$_ftxui_dir" || true)"
+    _ftxui_major="${_ftxui_ver%%.*}"
+    if [ -n "$_ftxui_ver" ] && [[ "$_ftxui_major" =~ ^[0-9]+$ ]] && [ "$_ftxui_major" -lt 7 ]; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            warn "(dry-run) Installed ftxui ($_ftxui_ver) is older than required version 7."
+        else
+            die "Installed ftxui ($_ftxui_ver) is older than required version 7. Upgrade ftxui (e.g. 'paru -S ftxui' or 'yay -S ftxui') and re-run."
+        fi
+    fi
+    _ftxui_bad_a="$(ftxui_broken_static_lib "$_ftxui_dir" || true)"
+    if [ -n "$_ftxui_bad_a" ]; then
+        _ftxui_owner=""
+        if [ "$IS_ARCH" -eq 1 ]; then
+            _ftxui_owner="$(pacman -Qoq "$_ftxui_bad_a" 2>/dev/null || true)"
+        fi
+        if [ "$DRY_RUN" -eq 1 ]; then
+            warn "(dry-run) Static ftxui archive $_ftxui_bad_a (${_ftxui_owner:-unowned}) has no linkable symbols (LTO-stripped)."
+        else
+            die "Broken static ftxui archive $_ftxui_bad_a (${_ftxui_owner:-unowned}): LTO-stripped with no linkable symbols (common with ftxui-git). Install stable 'ftxui' instead (e.g. 'paru -S ftxui' or 'yay -S ftxui'), run 'rm -rf $BUILD_DIR', and re-run."
+        fi
+    fi
+fi
+
 CLI_VERSION="1.1.4"
 CLI_GIT_REV="unknown"
 detect_git_meta() {
@@ -252,10 +380,14 @@ detect_git_meta() {
 detect_git_meta
 
 log "Configuring and building vacuited-cli (version $CLI_VERSION, revision ${CLI_GIT_REV:0:9})..."
-if [ -f "$BUILD_DIR/CMakeCache.txt" ]; then
+if [ "$RESET_CLI_BUILD" -eq 1 ] && [ -e "$BUILD_DIR" ]; then
+    info "Resetting CMake build cache ($BUILD_DIR) after ftxui update..."
+    run rm -rf "$BUILD_DIR"
+elif [ -f "$BUILD_DIR/CMakeCache.txt" ]; then
     if ! grep -qxF "CMAKE_HOME_DIRECTORY:INTERNAL=$SCRIPT_DIR" "$BUILD_DIR/CMakeCache.txt" \
         || ! grep -qxF "CMAKE_GENERATOR:INTERNAL=Ninja" "$BUILD_DIR/CMakeCache.txt" \
-        || ! grep -qxF "CMAKE_INSTALL_PREFIX:PATH=$PREFIX" "$BUILD_DIR/CMakeCache.txt"; then
+        || ! grep -qxF "CMAKE_INSTALL_PREFIX:PATH=$PREFIX" "$BUILD_DIR/CMakeCache.txt" \
+        || build_ninja_has_missing_ftxui "$BUILD_DIR"; then
         info "Resetting stale CMake build cache ($BUILD_DIR)..."
         run rm -rf "$BUILD_DIR"
     fi
