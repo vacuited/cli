@@ -158,6 +158,12 @@ fi
 
 echo "=== Installing vacuited-cli (C++ / v2) ==="
 [ -f "$SCRIPT_DIR/CMakeLists.txt" ] && [ -f "$SCRIPT_DIR/src/main.cpp" ] || die "Run this script from inside the cli repository."
+if [ "${VACUITED_FROM_SHELL_INSTALLER:-0}" != "1" ]; then
+    if grep -qiE '^ID="?cachyos"?' /etc/os-release 2>/dev/null || grep -qE '^[[:space:]]*\[cachyos' /etc/pacman.conf 2>/dev/null; then
+        warn "CachyOS / [cachyos] repo detected — CachyOS is unsupported (best-effort only)."
+        warn "Prebuilt CachyOS repos often shadow AUR packages with broken or ABI-mismatched builds; expect issues and prefer explicit 'aur/<pkg>' installs when troubleshooting."
+    fi
+fi
 
 pac_missing() { pacman -T "$@" 2>/dev/null || true; }
 read_list() {
@@ -288,23 +294,33 @@ elif [ "$IS_ARCH" -eq 1 ]; then
             aur_need+=(caelestia-lib)
         fi
     fi
-    if [ ${#pac_need[@]} -eq 0 ] && [ ${#aur_need[@]} -eq 0 ]; then
+    aur_targets=()
+    for _p in "${aur_need[@]+"${aur_need[@]}"}"; do
+        if [ "$_p" = "ftxui" ]; then
+            # Pin to aur/ftxui so CachyOS/third-party repos providing broken ftxui-git don't shadow it.
+            aur_targets+=("aur/ftxui")
+        else
+            aur_targets+=("$_p")
+        fi
+    done
+
+    if [ ${#pac_need[@]} -eq 0 ] && [ ${#aur_targets[@]} -eq 0 ]; then
         log "All required dependencies are installed."
     else
         [ ${#pac_need[@]} -gt 0 ] && info "Missing (official repos): ${pac_need[*]}"
-        [ ${#aur_need[@]} -gt 0 ] && info "Missing/upgrade (AUR): ${aur_need[*]}"
+        [ ${#aur_targets[@]} -gt 0 ] && info "Missing/upgrade (AUR): ${aur_targets[*]}"
         confirm "Install the missing packages?" y || die "Cannot continue without required dependencies."
         [ ${#pac_need[@]} -gt 0 ] && run_priv pacman -S --needed "${YES_FLAG[@]}" "${pac_need[@]}"
-        if [ ${#aur_need[@]} -gt 0 ]; then
-            detect_aur_helper || die "Install an AUR helper (paru/yay) and install: ${aur_need[*]}"
+        if [ ${#aur_targets[@]} -gt 0 ]; then
+            detect_aur_helper || die "Install an AUR helper (paru/yay) and install: ${aur_targets[*]}"
             if [ -n "$ftxui_conflict_pkg" ]; then
-                info "Removing conflicting $ftxui_conflict_pkg before installing stable ftxui..."
+                info "Removing conflicting $ftxui_conflict_pkg before installing stable aur/ftxui..."
                 run_priv pacman -Rdd --noconfirm "$ftxui_conflict_pkg"
             fi
             if [ "$ftxui_reinstall" -eq 1 ] || [ -n "$ftxui_conflict_pkg" ]; then
-                run "$AUR_HELPER" -S "${YES_FLAG[@]}" "${aur_need[@]}"
+                run "$AUR_HELPER" -S "${YES_FLAG[@]}" "${aur_targets[@]}"
             else
-                run "$AUR_HELPER" -S --needed "${YES_FLAG[@]}" "${aur_need[@]}"
+                run "$AUR_HELPER" -S --needed "${YES_FLAG[@]}" "${aur_targets[@]}"
             fi
         fi
     fi
@@ -343,7 +359,7 @@ if [ -n "$_ftxui_dir" ]; then
         if [ "$DRY_RUN" -eq 1 ]; then
             warn "(dry-run) Installed ftxui ($_ftxui_ver) is older than required version 7."
         else
-            die "Installed ftxui ($_ftxui_ver) is older than required version 7. Upgrade ftxui (e.g. 'paru -S ftxui' or 'yay -S ftxui') and re-run."
+            die "Installed ftxui ($_ftxui_ver) is older than required version 7. Upgrade ftxui (e.g. 'paru -S aur/ftxui' or 'yay -S aur/ftxui') and re-run."
         fi
     fi
     _ftxui_bad_a="$(ftxui_broken_static_lib "$_ftxui_dir" || true)"
@@ -355,7 +371,7 @@ if [ -n "$_ftxui_dir" ]; then
         if [ "$DRY_RUN" -eq 1 ]; then
             warn "(dry-run) Static ftxui archive $_ftxui_bad_a (${_ftxui_owner:-unowned}) has no linkable symbols (LTO-stripped)."
         else
-            die "Broken static ftxui archive $_ftxui_bad_a (${_ftxui_owner:-unowned}): LTO-stripped with no linkable symbols (common with ftxui-git). Install stable 'ftxui' instead (e.g. 'paru -S ftxui' or 'yay -S ftxui'), run 'rm -rf $BUILD_DIR', and re-run."
+            die "Broken static ftxui archive $_ftxui_bad_a (${_ftxui_owner:-unowned}): LTO-stripped with no linkable symbols (common with ftxui-git / cachyos/ftxui-git). Install stable 'aur/ftxui' instead (e.g. 'paru -S aur/ftxui' or 'yay -S aur/ftxui'), run 'rm -rf $BUILD_DIR', and re-run."
         fi
     fi
 fi
